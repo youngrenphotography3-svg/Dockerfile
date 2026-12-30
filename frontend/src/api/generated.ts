@@ -612,6 +612,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submissions
+         * @description Ask in plain words which Alphas to submit, for a competition, a theme or a market.
+         *
+         *     The Submit Advisor's rules choose; the model only reads the question and words the answer.
+         *     Submits nothing and runs no simulation. Spends up to two assistant requests.
+         */
+        post: operations["submissions_api_chat_submissions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/threads": {
         parameters: {
             query?: never;
@@ -5241,6 +5264,70 @@ export interface components {
             warnings: string[];
         };
         /**
+         * Shortlist
+         * @description The rules' answer. ``ready`` and ``to_check`` are never merged: see ``tools.shortlist``.
+         */
+        Shortlist: {
+            /** Asof */
+            asOf: string;
+            /** Boardalphas */
+            boardAlphas: number | null;
+            /** Brainday */
+            brainDay: string;
+            /** Closesat */
+            closesAt: string | null;
+            /** Notlean */
+            notLean: number;
+            /** Ready */
+            ready: components["schemas"]["ShortlistAlpha"][];
+            /** Slotsleft */
+            slotsLeft: number;
+            /** Title */
+            title: string;
+            /** Tocheck */
+            toCheck: components["schemas"]["ShortlistAlpha"][];
+            /** Wanted */
+            wanted: number;
+        };
+        /**
+         * ShortlistAlpha
+         * @description One Alpha the rules chose. Every figure is BRAIN's or the vault's, never the model's.
+         */
+        ShortlistAlpha: {
+            /** Alphaid */
+            alphaId: string;
+            /** Brainurl */
+            brainUrl: string;
+            /** Cautions */
+            cautions: string[];
+            /** Competitions */
+            competitions: string[];
+            /** Fields */
+            fields: number | null;
+            /** Fitness */
+            fitness: number | null;
+            /** Operators */
+            operators: number | null;
+            /** Prodcorrelation */
+            prodCorrelation: number | null;
+            /** Region */
+            region: string | null;
+            /** Returns */
+            returns: number | null;
+            /** Score */
+            score: number;
+            /** Sharpe */
+            sharpe: number | null;
+            /** Strengths */
+            strengths: string[];
+            /** Thememultiplier */
+            themeMultiplier: number | null;
+            /** Turnover */
+            turnover: number | null;
+            /** Universe */
+            universe: string | null;
+        };
+        /**
          * SimStatus
          * @description Local lifecycle. Distinct from the platform's own status.
          *
@@ -5371,6 +5458,33 @@ export interface components {
             n: number;
             /** Name */
             name: string | null;
+        };
+        /** SubmissionAsk */
+        SubmissionAsk: {
+            /** Model */
+            model?: string | null;
+            /** @default normal */
+            reasoning: components["schemas"]["Reasoning"];
+            scope: components["schemas"]["Tuple4"];
+            /** Text */
+            text: string;
+            /**
+             * Thread Id
+             * @description Omit to start a new conversation
+             */
+            thread_id?: number | null;
+        };
+        /** SubmissionReply */
+        SubmissionReply: {
+            /** Model */
+            model: string;
+            /** Reply */
+            reply: string;
+            shortlist: components["schemas"]["Shortlist"] | null;
+            /** Threadid */
+            threadId: number;
+            /** Tokens */
+            tokens: number;
         };
         /** SubmitAdvice */
         SubmitAdvice: {
@@ -7050,6 +7164,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatOptions"];
+                };
+            };
+        };
+    };
+    submissions_api_chat_submissions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmissionAsk"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

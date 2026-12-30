@@ -1,6 +1,7 @@
 /**
- * Ask the assistant. What comes back is a list of real data fields, checked against the
- * catalogue; anything the model invented is shown as dropped. No streaming: one POST per turn.
+ * Ask the assistant, in one of two modes. *What to submit* answers with Alphas the backend's
+ * rules chose; *Find data* with real data fields, checked against the catalogue, where anything
+ * the model invented is shown as dropped. No streaming: one POST per turn.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -38,6 +39,14 @@ import { Confirm, Select } from '@/ui/overlay'
 import { SplitPane } from '@/ui/panels'
 import { ScopePicker } from '@/ui/scope-picker'
 import { useKeys, useProviderLabel } from './shared'
+import { ShortlistView } from './shortlist'
+
+type Mode = 'submissions' | 'data'
+
+const MODES: { value: Mode; label: string }[] = [
+  { value: 'submissions', label: 'What to submit' },
+  { value: 'data', label: 'Find data' },
+]
 
 export function Assistant({ threadId }: { threadId: number | null }) {
   const queryClient = useQueryClient()
@@ -68,6 +77,7 @@ export function Assistant({ threadId }: { threadId: number | null }) {
   const [reasoning, setReasoning] = useState<Reasoning | null>(null)
   const [last, setLast] = useState<ChatReply | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [chosenMode, setMode] = useState<Mode | null>(null)
   const scroller = useRef<HTMLElement>(null)
 
   // A saved conversation reopens on the market it was about.
@@ -75,6 +85,11 @@ export function Assistant({ threadId }: { threadId: number | null }) {
   useEffect(() => {
     if (threadScope) setScope(threadScope)
   }, [threadScope, setScope])
+
+  // A saved conversation reopens in the mode it was last in, until another is chosen.
+  const lastReply = thread.data?.messages.findLast((m) => m.role === 'assistant')
+  const mode: Mode =
+    chosenMode ?? (lastReply && lastReply.meta.mode !== 'submissions' ? 'data' : 'submissions')
 
   const enabledProviders = new Set(keys.data?.keys.filter((k) => k.enabled).map((k) => k.provider))
   // Most requests left today first, so the default is never a model already spent.
@@ -103,17 +118,23 @@ export function Assistant({ threadId }: { threadId: number | null }) {
 
   const say = useMutation({
     meta: { inline: true },
-    mutationFn: (message: string) =>
-      chat.say({
+    mutationFn: async (message: string): Promise<{ threadId: number; data: ChatReply | null }> => {
+      const body = {
         text: message,
         scope: toScopeBody(scope),
         thread_id: threadId,
         model: modelValue,
         reasoning: reasoningValue,
-        dataset_ids: [],
-      }),
+      }
+      if (mode === 'submissions') {
+        const { threadId: id } = await chat.submissions(body)
+        return { threadId: id, data: null }
+      }
+      const data = await chat.say({ ...body, dataset_ids: [] })
+      return { threadId: data.threadId, data }
+    },
     onSuccess: async (reply) => {
-      setLast(reply)
+      setLast(reply.data)
       setText('')
       void queryClient.invalidateQueries({
         queryKey: ['ai', 'chat', 'threads'],
@@ -144,9 +165,15 @@ export function Assistant({ threadId }: { threadId: number | null }) {
   })
 
   const messages = threadId !== null ? (thread.data?.messages ?? []) : []
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run to pin the view to the newest message whenever one arrives
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run to bring the newest message into view whenever one arrives
   useEffect(() => {
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
+    const view = scroller.current
+    const newest = view?.lastElementChild
+    if (!view || !newest) return
+    // To the start of the newest turn, not the end: a shortlist is taller than the view, and
+    // its answer comes first. A short turn cannot scroll that far, so it still sits at the end.
+    const offset = newest.getBoundingClientRect().top - view.getBoundingClientRect().top
+    view.scrollTo({ top: view.scrollTop + offset - 16 })
   }, [messages.length, say.isPending])
 
   if (keys.isError) return <ErrorNotice title="Could not load the Keys" error={keys.error} />
@@ -183,7 +210,11 @@ export function Assistant({ threadId }: { threadId: number | null }) {
   // `scopes.isPending` blocks sending: until the answer is in, an undownloaded market looks
   // downloaded and the send fails.
   const canSend =
-    !!text.trim() && !say.isPending && !notDownloaded && !scopes.isPending && modelValue !== null
+    !!text.trim() &&
+    !say.isPending &&
+    modelValue !== null &&
+    // Only choosing data needs a market downloaded.
+    (mode === 'submissions' || (!notDownloaded && !scopes.isPending))
   const send = () => canSend && say.mutate(text.trim())
   const detail = budgetDetail(say.error)
 
@@ -239,16 +270,29 @@ export function Assistant({ threadId }: { threadId: number | null }) {
 
         <Panel
           title={thread.data?.title ?? 'New conversation'}
-          description="Describe a hunch in your own words. The assistant answers with fields that really exist in this market."
+          description={
+            mode === 'submissions'
+              ? 'Ask which Alphas to submit, for a competition, a theme or a market. Fixed rules choose them; the assistant only explains.'
+              : 'Describe a hunch in your own words. The assistant answers with fields that really exist in this market.'
+          }
           actions={
             <>
+              <Select
+                label="Mode"
+                items={MODES}
+                value={mode}
+                onChange={setMode}
+                disabled={say.isPending}
+              />
               {/* Fixed once a conversation exists: the backend pins a thread to the market it
                   started in. */}
-              <ScopePicker
-                scope={scope}
-                onChange={setScope}
-                disabled={say.isPending || threadId !== null}
-              />
+              {mode === 'data' && (
+                <ScopePicker
+                  scope={scope}
+                  onChange={setScope}
+                  disabled={say.isPending || threadId !== null}
+                />
+              )}
               {thread.data && (
                 <Button
                   variant="ghost"
@@ -278,9 +322,13 @@ export function Assistant({ threadId }: { threadId: number | null }) {
               (thread.isLoading ? (
                 <Skeleton className="h-24" />
               ) : (
-                <Empty title="Start with an idea" className="m-auto">
-                  For example: “companies whose analysts keep raising their earnings estimates”.
-                  Each message uses one request from your assistant budget.
+                <Empty
+                  title={mode === 'submissions' ? 'Ask what to submit' : 'Start with an idea'}
+                  className="m-auto"
+                >
+                  {mode === 'submissions'
+                    ? 'For example: “which four should I submit tomorrow for CAC?” or “what fits the GBR theme?”'
+                    : 'For example: “companies whose analysts keep raising their earnings estimates”.'}
                 </Empty>
               ))}
             {messages.map((m) => (
@@ -296,7 +344,9 @@ export function Assistant({ threadId }: { threadId: number | null }) {
                 <UserBubble text={say.variables} />
                 <p className="flex items-center gap-2 text-body-compact text-ink-subtle">
                   <Spinner className="size-3.5" />
-                  Reading the catalogue and thinking…
+                  {mode === 'submissions'
+                    ? 'Judging the Alphas from every Task…'
+                    : 'Reading the catalogue and thinking…'}
                 </p>
               </>
             )}
@@ -309,7 +359,7 @@ export function Assistant({ threadId }: { threadId: number | null }) {
             </Notice>
           )}
 
-          {notDownloaded && (
+          {mode === 'data' && notDownloaded && (
             <Notice tone="warn" title="Download this market first">
               <span className="num">{scopeLabel(scope)}</span> is not in the local catalogue, so the
               assistant has no fields to choose from.{' '}
@@ -337,7 +387,11 @@ export function Assistant({ threadId }: { threadId: number | null }) {
           >
             <Textarea
               aria-label="Message"
-              placeholder="Describe an idea in your own words"
+              placeholder={
+                mode === 'submissions'
+                  ? 'Which Alphas should I submit?'
+                  : 'Describe an idea in your own words'
+              }
               value={text}
               disabled={say.isPending}
               onChange={(e) => setText(e.target.value)}
@@ -377,7 +431,10 @@ export function Assistant({ threadId }: { threadId: number | null }) {
               </Button>
             </div>
             <p className="text-body-compact text-pretty text-ink-subtle">
-              {reasoningHelp ? `${reasoningHelp} ` : ''}Each message spends one assistant request.
+              {reasoningHelp ? `${reasoningHelp} ` : ''}
+              {mode === 'submissions'
+                ? 'Each message spends up to two assistant requests.'
+                : 'Each message spends one assistant request.'}
               {options.data?.note ? ` ${options.data.note}` : ''}
             </p>
           </form>
@@ -452,6 +509,7 @@ function Turn({
       <p className="text-body text-pretty break-words whitespace-pre-wrap text-ink-muted">
         {message.text}
       </p>
+      {meta.shortlist && <ShortlistView list={meta.shortlist} />}
       <Picks picks={reply?.picks ?? meta.picks ?? []} />
       {datasets.length > 0 && <ReplyDatasets scope={scope} ids={datasets} />}
       {dropped.length > 0 && (

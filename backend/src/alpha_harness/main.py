@@ -52,7 +52,8 @@ from .api import (
 from .api.auth import Session
 from .api.deps import install_exception_handlers
 from .api.update import stop_server
-from .config import PUBLIC_HOST
+from .config import HARNESS_PASSWORD, PUBLIC_HOST
+from .lock import HarnessLock
 from .schemas import Out
 from .state import AppState
 
@@ -176,6 +177,9 @@ def create_app() -> FastAPI:
             )
         page_seen.set()
         return await call_next(request)
+
+    # Added last, so it is outermost: nothing else runs for a browser that is not let in.
+    app.add_middleware(HarnessLock, password=HARNESS_PASSWORD, hosted=PUBLIC_HOST is not None)
 
     install_exception_handlers(app)
 

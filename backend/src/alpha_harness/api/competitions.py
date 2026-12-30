@@ -55,7 +55,7 @@ def _when(value: Any) -> datetime | None:
     return at if at.tzinfo is not None else at.replace(tzinfo=UTC)
 
 
-def _is_ongoing(c: dict[str, Any], now: datetime) -> bool:
+def is_ongoing(c: dict[str, Any], now: datetime) -> bool:
     start, end = _when(c.get("startDate")), _when(c.get("endDate"))
     return start is not None and end is not None and start <= now <= end
 
@@ -64,7 +64,7 @@ def _is_ongoing(c: dict[str, Any], now: datetime) -> bool:
 async def competitions(state: State) -> Competitions:
     listed = await state.endpoints.competitions()
     now = datetime.now(UTC)
-    ongoing = [c for c in listed if _is_ongoing(c, now)]
+    ongoing = [c for c in listed if is_ongoing(c, now)]
     # One competition BRAIN will not show (restricted, or a passing error) costs only its rank,
     # not the page.
     details = await asyncio.gather(
@@ -85,7 +85,7 @@ async def competitions(state: State) -> Competitions:
             name=str(c.get("name") or cid),
             status=str(c.get("status") or ""),
             enrolled=c.get("signUpDate") is not None,
-            ongoing=_is_ongoing(c, now),
+            ongoing=is_ongoing(c, now),
             scoring=c.get("scoring"),
             start_date=c.get("startDate"),
             end_date=c.get("endDate"),

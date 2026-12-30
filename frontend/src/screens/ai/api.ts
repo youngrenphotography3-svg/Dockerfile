@@ -50,6 +50,10 @@ export interface ChatPick {
   [extra: string]: unknown
 }
 
+export type Shortlist = Schemas['Shortlist']
+export type ShortlistAlpha = Schemas['ShortlistAlpha']
+export type SubmissionReply = Schemas['SubmissionReply']
+
 export type ChatMessage = Omit<Schemas['ChatMessageOut'], 'meta'> & {
   meta: {
     picks?: ChatPick[]
@@ -59,6 +63,8 @@ export type ChatMessage = Omit<Schemas['ChatMessageOut'], 'meta'> & {
     model?: string
     reasoning?: Reasoning
     tokens?: number
+    mode?: 'submissions'
+    shortlist?: Shortlist | null
   }
 }
 
@@ -120,6 +126,9 @@ export const chat = {
   deleteThread: (id: number) => http.del<void>(`/api/chat/threads/${id}`),
   /** Spends one assistant request. An undownloaded scope fails with a plain 500. */
   say: (body: ChatSayRequest) => http.post<ChatReply>('/api/chat', body),
+  /** Which Alphas to submit. Spends up to two assistant requests; submits nothing. */
+  submissions: (body: Omit<ChatSayRequest, 'dataset_ids'>) =>
+    http.post<SubmissionReply>('/api/chat/submissions', body),
   downloadedScopes: () => http.get<DownloadedScope[]>('/api/catalog/scopes'),
 }
 

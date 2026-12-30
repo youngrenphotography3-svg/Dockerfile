@@ -178,6 +178,53 @@ def test_pending_wide_alpha_is_warned_not_recommended() -> None:
     assert any("counts toward none" in c for c in got.cautions)
 
 
+def check(name: str, result: str, **over: object) -> dict[str, object]:
+    return {"name": name, "result": result} | over
+
+
+def test_a_warning_on_a_regular_bar_is_a_miss() -> None:
+    for name in sa.REGULAR_CHECKS:
+        got = sa.advise([alpha("W", checks=[check(name, "WARNING", value=1.4, limit=1.5)])], {})[0]
+        assert got.status == "held_back", name
+        assert "WARNING" in got.cautions[0] and "1.40 against 1.50" in got.cautions[0]
+
+
+def test_a_warning_that_only_labels_does_not_hold_back() -> None:
+    labels = [check("CLUSTER_TEST", "WARNING"), check("MATCHES_COMPETITION", "WARNING")]
+    assert sa.advise([alpha("L", checks=labels)], {})[0].status == "recommended"
+
+
+def test_unread_production_correlation_needs_a_check() -> None:
+    unread = alpha("U", prodCorrelation=None)
+    assert sa.advise([unread], {})[0].status == "needs_check"
+    passed = alpha("P", prodCorrelation=None, checks=[check("PROD_CORRELATION", "PASS")])
+    assert sa.advise([passed], {})[0].status == "recommended"
+
+
+def test_china_is_held_to_its_own_bars() -> None:
+    chn = {"region": "CHN", "delay": 1}
+    rows = [
+        alpha("LOW", settings=chn, sharpe=1.9, returns=0.12),
+        alpha("POOR", settings=chn, sharpe=2.4, returns=0.07),
+        alpha("OK", settings=chn, sharpe=2.4, returns=0.12),
+        alpha("USA", settings={"region": "USA", "delay": 1}, sharpe=1.9, returns=0.03),
+    ]
+    got = {a.alpha_id: a.status for a in sa.advise(rows, {})}
+    assert got == {
+        "LOW": "held_back",
+        "POOR": "held_back",
+        "OK": "recommended",
+        "USA": "recommended",
+    }
+
+
+def test_brains_own_limit_wins_when_it_is_higher() -> None:
+    strict = alpha("S", sharpe=2.2, checks=[check("LOW_SHARPE", "PASS", limit=2.5)])
+    assert sa.advise([strict], {})[0].status == "held_back"
+    loose = alpha("L", sharpe=1.4, checks=[check("LOW_SHARPE", "PASS", limit=1.0)])
+    assert sa.advise([loose], {})[0].status == "held_back"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

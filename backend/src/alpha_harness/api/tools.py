@@ -11,6 +11,7 @@ like any lab.
 import asyncio
 import json
 import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Any, Literal, Self
 
@@ -580,8 +581,17 @@ async def _refresh_submitted(state: State) -> None:
         log.warning("submit_advisor.refresh_submitted_failed", exc_info=True)
 
 
-async def _advice(state: State) -> tuple[list[AdvisedAlpha], dict[str, Any]]:
-    """The advisor's output, with the base-payment levers applied, plus the figures they used."""
+async def _advice(
+    state: State,
+    keep: Callable[[dict[str, Any], list[dict[str, Any]]], bool] | None = None,
+    limit: int = submit_advisor.MAX_RECOMMENDED,
+) -> tuple[list[AdvisedAlpha], dict[str, Any]]:
+    """The advisor's output, with the base-payment levers applied, plus the figures they used.
+
+    ``keep`` takes a candidate and its checks, and narrows the field *before* anything is
+    ranked: filtering the finished advice instead would lose an Alpha of one market behind ten
+    better ones of another.
+    """
     await _refresh_submitted(state)
     found = await submittable_alphas(state)
     rows = {a.alpha_id: a.model_dump(by_alias=True) for a in found if a.alpha_id}
@@ -594,6 +604,11 @@ async def _advice(state: State) -> tuple[list[AdvisedAlpha], dict[str, Any]]:
     candidates = [
         r for r in rows.values() if not r.get("submitted") and str(r["alphaId"]) not in locked
     ]
+    ids = [str(r["alphaId"]) for r in candidates]
+    stored = await state.alphas.by_ids(ids) if ids else {}
+    held = {i: checks_of((stored.get(i) or {}).get("checks")) for i in ids}
+    if keep is not None:
+        candidates = [r for r in candidates if keep(r, held[str(r["alphaId"])])]
     wanted = list(dict.fromkeys([*(str(r["alphaId"]) for r in candidates), *locked]))
     days = await state.alphas.daily_pnl(wanted)
     # Without a series an Alpha's overlap with the book is unchecked, and that one reads as
@@ -603,8 +618,6 @@ async def _advice(state: State) -> tuple[list[AdvisedAlpha], dict[str, Any]]:
     now = datetime.now(UTC)
     shares = base_payment.context(submitted, now)
     table = await _multipliers(state)
-    ids = [str(r["alphaId"]) for r in candidates]
-    stored = await state.alphas.by_ids(ids) if ids else {}
     adjustments: dict[str, tuple[float, list[str], list[str]]] = {}
     multipliers: dict[str, float | None] = {}
     themes: dict[str, float | None] = {}
@@ -617,7 +630,9 @@ async def _advice(state: State) -> tuple[list[AdvisedAlpha], dict[str, Any]]:
         r["operatorCount"] = vault.get("operator_count")
         multiplier = _multiplier_of(json_list(vault.get("pyramids")), table)
         multipliers[alpha_id] = multiplier
-        checks = checks_of(vault.get("checks"))
+        checks = held[alpha_id]
+        # The advisor reads these for WARNINGs on a regular bar and for BRAIN's own limits.
+        r["checks"] = checks
         theme = base_payment.theme_multiplier(checks)
         themes[alpha_id] = theme
         retention = base_payment.sub_universe_retention(checks, base_payment.num(r.get("sharpe")))
@@ -626,7 +641,7 @@ async def _advice(state: State) -> tuple[list[AdvisedAlpha], dict[str, Any]]:
         )
 
     advice = await asyncio.to_thread(
-        submit_advisor.advise, candidates, days, locked, adjustments=adjustments
+        submit_advisor.advise, candidates, days, locked, limit=limit, adjustments=adjustments
     )
     out: list[AdvisedAlpha] = []
     for item in advice:
@@ -650,7 +665,22 @@ async def _advice(state: State) -> tuple[list[AdvisedAlpha], dict[str, Any]]:
                 }
             )
         )
-    return out, {"rows": rows, "submitted": submitted, "shares": shares, "now": now}
+    return out, {"rows": rows, "submitted": submitted, "shares": shares, "now": now} | {
+        "advice": advice,
+        "days": days,
+        "locked": locked,
+    }
+
+
+async def advise_on(
+    state: State,
+    keep: Callable[[dict[str, Any], list[dict[str, Any]]], bool],
+    limit: int,
+) -> tuple[list[AdvisedAlpha], dict[str, Any], dict[str, Any]]:
+    """The Submit Advisor over part of the candidates, for the assistant's shortlist:
+    ``(advice, the figures behind it, today's allowance)``."""
+    advised, ctx = await _advice(state, keep, limit)
+    return advised, ctx, base_payment.quantity(ctx["submitted"], ctx["now"])
 
 
 @router.get("/submit-advisor")
