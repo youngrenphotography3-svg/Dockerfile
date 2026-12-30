@@ -618,6 +618,8 @@ async def _advice(state: State) -> tuple[list[AdvisedAlpha], dict[str, Any]]:
         multiplier = _multiplier_of(json_list(vault.get("pyramids")), table)
         multipliers[alpha_id] = multiplier
         checks = checks_of(vault.get("checks"))
+        # The advisor reads these for WARNINGs on a regular bar and for BRAIN's own limits.
+        r["checks"] = checks
         theme = base_payment.theme_multiplier(checks)
         themes[alpha_id] = theme
         retention = base_payment.sub_universe_retention(checks, base_payment.num(r.get("sharpe")))

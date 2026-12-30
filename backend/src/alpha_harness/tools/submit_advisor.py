@@ -2,9 +2,12 @@
 
 A submission is permanent, so this is fail-closed in the same way the Submission Planner is:
 
-* **Ready** is the strict reading of BRAIN's checks -- every gating check ``PASS`` or
-  ``WARNING``. A check still ``PENDING`` is not agreement, so those Alphas are never
+* **Ready** is the strict reading of BRAIN's checks. A check still ``PENDING`` is not
+  agreement, and neither is a Production Correlation nobody has read, so those Alphas are never
   recommended as safe; they are listed apart as needing a BRAIN check first.
+* A ``WARNING`` on a regular bar (:data:`REGULAR_CHECKS`) is a **miss**, not a pass. BRAIN words
+  it that way for an Alpha that could still go in as a Power Pool Alpha, which needs a matching
+  theme; this advises on regular submissions, so it is held back.
 * Among the ready ones, each gets a **score** from figures BRAIN and the vault already hold:
   how far it clears the Sharpe and Fitness bars, whether that survives the held-out test
   years and after-cost, its turnover, and its Production Correlation. The score ranks; it
@@ -36,6 +39,18 @@ CEILING = 0.7
 #: Consultant bars. Delay 0 is held to more.
 SHARPE_BAR = {0: 2.69, 1: 1.58}
 FITNESS_BAR = {0: 1.5, 1: 1.0}
+#: Regions BRAIN holds to more at Delay 1. Only the fallback: where BRAIN's own check states
+#: its limit, the higher of the two is used.
+REGION_SHARPE_BAR = {"CHN": 2.07}
+REGION_RETURNS_BAR = {"CHN": 0.08}
+#: The checks a regular Alpha has to pass outright, and what to call each.
+REGULAR_CHECKS = {
+    "LOW_SHARPE": "Sharpe",
+    "LOW_FITNESS": "Fitness",
+    "LOW_RETURNS": "Returns",
+    "IS_LADDER_SHARPE": "IS Ladder Sharpe",
+    "LOW_2Y_SHARPE": "two-year Sharpe",
+}
 TURNOVER_RANGE = (0.01, 0.70)
 #: A figure BRAIN or the vault has not produced (after-cost, test years) is assumed to be this
 #: fraction of the headline Sharpe, so an Alpha is never ranked higher for having less proof.
@@ -106,10 +121,62 @@ def _delay(alpha: dict[str, Any]) -> int:
     return 0 if settings.get("delay") == 0 else 1
 
 
+def _region(alpha: dict[str, Any]) -> str:
+    return str((alpha.get("settings") or {}).get("region") or "").upper()
+
+
+def _checks(alpha: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """BRAIN's checks on this Alpha by name; empty when none are stored."""
+    return {str(c.get("name", "")).upper(): c for c in alpha.get("checks") or []}
+
+
+def _stated_limit(alpha: dict[str, Any], check: str) -> float:
+    """The limit BRAIN itself printed on a check, or 0 where it printed none."""
+    return _num(_checks(alpha).get(check, {}).get("limit")) or 0.0
+
+
+def sharpe_bar(alpha: dict[str, Any]) -> float:
+    """The Sharpe this Alpha is held to, by delay and region."""
+    return max(
+        SHARPE_BAR[_delay(alpha)],
+        REGION_SHARPE_BAR.get(_region(alpha), 0.0),
+        _stated_limit(alpha, "LOW_SHARPE"),
+    )
+
+
+def fitness_bar(alpha: dict[str, Any]) -> float:
+    return max(FITNESS_BAR[_delay(alpha)], _stated_limit(alpha, "LOW_FITNESS"))
+
+
+def returns_bar(alpha: dict[str, Any]) -> float:
+    """The returns this Alpha is held to, or 0 where its region sets none."""
+    return max(REGION_RETURNS_BAR.get(_region(alpha), 0.0), _stated_limit(alpha, "LOW_RETURNS"))
+
+
+def _hidden_misses(alpha: dict[str, Any]) -> list[str]:
+    """Regular bars BRAIN reported as ``WARNING``: missed, though nothing reads ``FAIL``."""
+    out: list[str] = []
+    checks = _checks(alpha)
+    for name, label in REGULAR_CHECKS.items():
+        check = checks.get(name)
+        if check is None or str(check.get("result", "")).upper() != "WARNING":
+            continue
+        value, limit = _num(check.get("value")), _num(check.get("limit"))
+        figures = f" ({value:.2f} against {limit:.2f})" if value is not None and limit else ""
+        out.append(f"BRAIN gives {label} a WARNING, not a PASS{figures}: a regular bar is missed")
+    return out
+
+
+def _prod_unread(alpha: dict[str, Any]) -> bool:
+    """Whether BRAIN has not yet said anything about its Production Correlation."""
+    if _num(alpha.get("prodCorrelation")) is not None:
+        return False
+    return str(_checks(alpha).get("PROD_CORRELATION", {}).get("result", "")).upper() != "PASS"
+
+
 def score(alpha: dict[str, Any]) -> tuple[float, list[str], list[str]]:
     """The 0-100 score of one ready Alpha, with what earned it and what to watch."""
-    delay = _delay(alpha)
-    sharpe_bar, fitness_bar = SHARPE_BAR[delay], FITNESS_BAR[delay]
+    need_sharpe, need_fitness = sharpe_bar(alpha), fitness_bar(alpha)
     sharpe = _num(alpha.get("sharpe"))
     fitness = _num(alpha.get("fitness"))
     after_cost = _num(alpha.get("afterCostSharpe"))
@@ -127,16 +194,16 @@ def score(alpha: dict[str, Any]) -> tuple[float, list[str], list[str]]:
         honest += [after_cost if after_cost is not None else sharpe * UNKNOWN_DISCOUNT]
         honest += [test if test is not None else sharpe * UNKNOWN_DISCOUNT]
     robust = min(honest) if honest else 0.0
-    sharpe_part = _clip((robust / sharpe_bar - 1) / FULL_HEADROOM) if robust > 0 else 0.0
-    if sharpe is not None and sharpe >= sharpe_bar * (1 + FULL_HEADROOM / 2):
-        strengths.append(f"Sharpe {sharpe:.2f} clears the {sharpe_bar:.2f} bar by a wide margin")
+    sharpe_part = _clip((robust / need_sharpe - 1) / FULL_HEADROOM) if robust > 0 else 0.0
+    if sharpe is not None and sharpe >= need_sharpe * (1 + FULL_HEADROOM / 2):
+        strengths.append(f"Sharpe {sharpe:.2f} clears the {need_sharpe:.2f} bar by a wide margin")
     elif sharpe is not None:
-        strengths.append(f"Sharpe {sharpe:.2f} against a {sharpe_bar:.2f} bar")
-    if after_cost is not None and after_cost < sharpe_bar:
-        cautions.append(f"After-cost Sharpe is {after_cost:.2f}, under the {sharpe_bar:.2f} bar")
+        strengths.append(f"Sharpe {sharpe:.2f} against a {need_sharpe:.2f} bar")
+    if after_cost is not None and after_cost < need_sharpe:
+        cautions.append(f"After-cost Sharpe is {after_cost:.2f}, under the {need_sharpe:.2f} bar")
 
     fitness_part = (
-        _clip((fitness / fitness_bar - 1) / FULL_HEADROOM) if fitness and fitness > 0 else 0.0
+        _clip((fitness / need_fitness - 1) / FULL_HEADROOM) if fitness and fitness > 0 else 0.0
     )
 
     if test is None:
@@ -144,7 +211,7 @@ def score(alpha: dict[str, Any]) -> tuple[float, list[str], list[str]]:
         cautions.append("No held-out test period, so out-of-sample strength is unknown")
     else:
         stability_part = _clip(test / sharpe) if sharpe and sharpe > 0 else 0.0
-        if test >= sharpe_bar:
+        if test >= need_sharpe:
             strengths.append(f"Holds up in the test years (test Sharpe {test:.2f})")
         elif test <= 0:
             cautions.append(f"Test-year Sharpe is {test:.2f}: the edge may be fitted")
@@ -231,14 +298,17 @@ def genius_notes(alpha: dict[str, Any]) -> tuple[list[str], list[str], list[str]
 
 def _within_bars(alpha: dict[str, Any]) -> list[str]:
     """Bars BRAIN checks that the stored figures already show missed, for a ready Alpha."""
-    problems: list[str] = []
-    delay = _delay(alpha)
+    problems = _hidden_misses(alpha)
+    need_sharpe, need_fitness = sharpe_bar(alpha), fitness_bar(alpha)
+    need_returns, returns = returns_bar(alpha), _num(alpha.get("returns"))
     sharpe, fitness = _num(alpha.get("sharpe")), _num(alpha.get("fitness"))
     turnover = _num(alpha.get("turnover"))
-    if sharpe is None or sharpe < SHARPE_BAR[delay]:
-        problems.append(f"Sharpe is under the {SHARPE_BAR[delay]:.2f} bar")
-    if fitness is None or fitness < FITNESS_BAR[delay]:
-        problems.append(f"Fitness is under the {FITNESS_BAR[delay]:.2f} bar")
+    if sharpe is None or sharpe < need_sharpe:
+        problems.append(f"Sharpe is under the {need_sharpe:.2f} bar")
+    if fitness is None or fitness < need_fitness:
+        problems.append(f"Fitness is under the {need_fitness:.2f} bar")
+    if need_returns and (returns is None or returns < need_returns):
+        problems.append(f"Returns are under the {need_returns:.0%} bar")
     ceiling = max_turnover(alpha)
     if turnover is None or not TURNOVER_RANGE[0] <= turnover <= ceiling:
         problems.append(f"Turnover is outside 1%-{ceiling:.0%}")
@@ -320,6 +390,9 @@ def advise(
             cautions = [*cautions, *genius_bad]
             if problems:
                 out.append(Advice(alpha_id, "held_back", value, strengths, problems + cautions))
+            elif _prod_unread(alpha):
+                # ``score`` already says so among the cautions.
+                out.append(Advice(alpha_id, "needs_check", value, strengths, cautions))
             else:
                 item = Advice(alpha_id, "recommended", value, strengths, cautions)
                 ready.append((item, alpha))

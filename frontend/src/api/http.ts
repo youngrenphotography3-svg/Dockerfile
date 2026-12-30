@@ -123,7 +123,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     }
   }
 
-  if (!response.ok) throw new ApiError(response.status, normalise(response.status, parsed))
+  if (!response.ok) {
+    const error = new ApiError(response.status, normalise(response.status, parsed))
+    // The hosted app was locked under an open page (its cookie ran out, or the password
+    // changed). Loading the page again is what shows the password form.
+    if (error.code === 'harness_locked') window.location.reload()
+    throw error
+  }
   return parsed as T
 }
 

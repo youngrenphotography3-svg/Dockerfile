@@ -144,7 +144,7 @@ export function SubmitAdvisorScreen() {
             {recommended.length === 0 ? (
               <Empty title="Nothing is safe to submit yet">
                 {needsCheck.length > 0
-                  ? `${needsCheck.length} look promising but BRAIN has not finished checking them. Re-check them below.`
+                  ? `${needsCheck.length} look promising but still need a BRAIN check. Re-check them below.`
                   : 'No Alpha has cleared every check and stayed distinct.'}
               </Empty>
             ) : (
@@ -159,7 +159,7 @@ export function SubmitAdvisorScreen() {
           {needsCheck.length > 0 && (
             <Panel
               title={`Need a BRAIN check first (${needsCheck.length})`}
-              description="Nothing has refused these, but BRAIN has not agreed either, and a submission cannot be undone. Re-check, then they move up if they pass. BRAIN limits these checks per hour."
+              description="Nothing has refused these, but BRAIN has not finished its checks or their Production Correlation is unread, and a submission cannot be undone. Re-check, then they move up if they pass. BRAIN limits these checks per hour."
             >
               <Disclosure summary={`Show ${needsCheck.length}`}>
                 <div className="grid grid-cols-1 gap-3 p-3 xl:grid-cols-2">
@@ -199,21 +199,24 @@ export function SubmitAdvisorScreen() {
         <Disclosure summary="Out of 100, from figures already shown on each card">
           <ul className="flex list-disc flex-col gap-1 p-3 pl-7 text-body-compact text-ink-subtle">
             <li>
-              45: Sharpe headroom over the bar (1.58 at Delay 1, 2.69 at Delay 0), judged on the
-              weakest of Sharpe, after-cost Sharpe and test-year Sharpe.
+              40: Sharpe headroom over the bar (1.58 at Delay 1, 2.07 in CHN, 2.69 at Delay 0, or
+              BRAIN's own limit where it is higher), judged on the weakest of Sharpe, after-cost
+              Sharpe and test-year Sharpe.
             </li>
-            <li>20: Fitness headroom over its bar (1.0, or 1.5 at Delay 0).</li>
+            <li>15: Fitness headroom over its bar (1.0, or 1.5 at Delay 0).</li>
             <li>
               15: how much of the Sharpe survives the held-out test years. Zero without a test
               period.
             </li>
             <li>10: turnover, full marks at 30% or less, none at 70%.</li>
-            <li>10: Production Correlation, lower is better; unchecked scores halfway.</li>
+            <li>20: Production Correlation, lower is better; unchecked scores halfway.</li>
           </ul>
           <p className="p-3 pt-0 text-body-compact text-ink-subtle">
             The score only ranks. It never overrides a check: a missed bar, a repeat of a better
-            Alpha (PnL correlation of 0.7 or more over the last four calendar years), or a check
-            BRAIN has not finished keeps an Alpha out of the recommendations.
+            Alpha (PnL correlation of 0.7 or more over the last four calendar years), a WARNING on
+            Sharpe, Fitness, Returns, the IS Ladder or the two-year Sharpe, an unread Production
+            Correlation, or a check BRAIN has not finished keeps an Alpha out of the
+            recommendations.
           </p>
         </Disclosure>
       </Panel>
