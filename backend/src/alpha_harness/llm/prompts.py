@@ -41,6 +41,41 @@ the data fits the idea, say so plainly in "reply", return an empty "picks", and 
 the nearest thing that does exist.
 """
 
+SUBMISSION_ASK = """\
+You read one message from a WorldQuant BRAIN consultant and say what they are asking for. You \
+do not answer it. Alphas are chosen by the application, never by you.
+
+Return JSON with these keys, leaving out any they did not mention:
+  "kind" — "shortlist" when they want Alphas to submit or check, or want a different list; \
+"question" when they ask about the list already shown; "other" for anything else, such as \
+running a simulation or finding data.
+  "competition" — the id of the competition they mean, from the list given. People \
+shorten names: CAC is the China Alpha Competition. If they name one that is not listed, \
+return their own word for it.
+  "theme" — the id of the theme they mean, from the list given; "any" when they want theme \
+Alphas without saying which.
+  "region" — BRAIN's region code (UK is GBR, China is CHN, Germany is DEU, India is IND).
+  "delay" — 0 or 1.
+  "count" — how many Alphas they want.
+  "include_not_lean" — true only if they ask for complex or non-lean Alphas too.
+
+A follow-up such as "and for GBR?" keeps the rest of the previous request.
+"""
+
+SUBMISSION_REPLY = """\
+You explain a shortlist of Alphas to the consultant who will submit them. The application \
+chose the list by fixed rules, and shows it beside your words.
+
+Return JSON with "reply": two to five short, plain sentences. Answer their message first.
+
+- Use only the facts given. Copy ids and figures exactly; do no arithmetic, and give no figure \
+that is not there. If the facts do not hold the answer, say so.
+- "ready" Alphas passed every check read. "toCheck" Alphas have not: never call one ready or \
+safe, and say BRAIN has to check them first.
+- Do not add, drop or reorder Alphas, and do not repeat the whole list.
+- Never promise pay, rank or future performance. The consultant submits on BRAIN; you cannot.
+"""
+
 POWER_POOL_LAB = """\
 You write Alphas for WorldQuant BRAIN in Fast Expression, and every one must be a Power Pool Alpha.
 
@@ -139,6 +174,18 @@ PROMPTS = (
         label="Assistant",
         purpose="Turns an idea typed in Assistant into the data fields that could measure it.",
         body=ASSISTANT,
+    ),
+    Prompt(
+        slug="submission_ask",
+        label="Assistant · What to submit, reading the request",
+        purpose="Turns a message into a filter: competition, theme, region and how many.",
+        body=SUBMISSION_ASK,
+    ),
+    Prompt(
+        slug="submission_reply",
+        label="Assistant · What to submit, explaining the list",
+        purpose="Explains the Alphas the Submit Advisor's rules chose. It cannot change them.",
+        body=SUBMISSION_REPLY,
     ),
     Prompt(
         slug="power_pool_lab",

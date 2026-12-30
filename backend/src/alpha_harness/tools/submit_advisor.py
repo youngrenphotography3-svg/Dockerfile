@@ -365,6 +365,12 @@ def advise(
                 else "Simulated in Quick mode: it must be simulated again in Full first"
             )
             out.append(Advice(alpha_id, "waiting", cautions=[reason]))
+        elif alpha.get("pending") and (missed := _within_bars(alpha)):
+            # Waiting on the other checks cannot mend a bar it already misses, so a check
+            # (BRAIN allows few an hour) is not spent on it.
+            value, strengths, cautions = score(alpha)
+            value, strengths, cautions = adjusted(alpha_id, value, strengths, cautions)
+            out.append(Advice(alpha_id, "held_back", value, strengths, missed + cautions))
         elif alpha.get("pending"):
             value, strengths, cautions = score(alpha)
             value, strengths, cautions = adjusted(alpha_id, value, strengths, cautions)

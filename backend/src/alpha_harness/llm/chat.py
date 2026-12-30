@@ -185,7 +185,7 @@ class ChatService:
         prompt = "\n\n---\n\n".join(
             [
                 f"DATA FIELDS AVAILABLE IN {scope.label}:\n{fields}",
-                _transcript(history),
+                transcript(history),
                 f"THEIR MESSAGE:\n{text}",
             ]
         )
@@ -237,6 +237,17 @@ class ChatService:
             "model": answer.model,
             "reasoning": reasoning,
         }
+
+    async def record(
+        self, thread_id: int | None, asked: str, reply: str, *, scope: Tuple4, **meta: Any
+    ) -> int:
+        """Keep one finished exchange, starting a conversation when there is none."""
+        if thread_id is None:
+            thread_id = (await self.start(asked, scope)).id
+        await self._append(thread_id, "user", asked)
+        await self._append(thread_id, "assistant", reply, **meta)
+        await self._touch(thread_id)
+        return thread_id
 
     # -- helpers ---------------------------------------------------------
 
@@ -298,7 +309,7 @@ class ChatService:
                 await session.commit()
 
 
-def _transcript(history: list[ChatMessage]) -> str:
+def transcript(history: list[ChatMessage]) -> str:
     recent = history[-HISTORY_TURNS:]
     if not recent:
         return "THE CONVERSATION SO FAR:\n  (this is the first message)"
