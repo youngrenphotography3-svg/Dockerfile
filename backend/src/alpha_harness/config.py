@@ -16,6 +16,9 @@ BRAIN_API_BASE = "https://api.worldquantbrain.com"
 #: PUBLIC_HOST overrides). Unset locally, so nothing changes there.
 PUBLIC_HOST = os.environ.get("PUBLIC_HOST") or os.environ.get("RAILWAY_PUBLIC_DOMAIN") or None
 
+#: Opens the app when it is hosted, or when set locally. See :mod:`.lock`.
+HARNESS_PASSWORD = os.environ.get("HARNESS_PASSWORD") or None
+
 #: The pages that may open the telemetry socket: the Vite dev server, the built UI the
 #: backend serves itself, and the public hostname when hosted.
 ALLOWED_ORIGINS = frozenset(
